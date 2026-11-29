@@ -1,6 +1,12 @@
-import { S3Client, HeadObjectCommand, GetObjectCommand, PutObjectCommand, HeadBucketCommand } from '@aws-sdk/client-s3';
-import type { Readable } from 'stream';
-import { describeError, log } from './logger.ts';
+import {
+  S3Client,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  HeadBucketCommand,
+} from '@aws-sdk/client-s3';
+import { log, describeError } from './logger.ts';
 
 const client = new S3Client({
   region: process.env.NXCACHE_S3_REGION,
@@ -42,22 +48,24 @@ export async function headObject(hash: string): Promise<boolean> {
   }
 }
 
-export async function getObjectStream(hash: string): Promise<{ stream: Readable; contentLength?: number }> {
+export async function getObject(hash: string): Promise<Buffer> {
   const result = await client.send(new GetObjectCommand({ Bucket: BUCKET, Key: hash }));
-  return { stream: result.Body as Readable, contentLength: result.ContentLength };
+  return Buffer.from(await result.Body!.transformToByteArray());
 }
 
-// HEAD-then-PUT is not atomic — a race between two concurrent uploads of the
-// same hash can both pass the existence check. Acceptable at CI scale, where
-// the same task hash essentially never races itself.
-export async function putObjectStream(hash: string, bodyStream: Readable, contentLength: number): Promise<void> {
+export async function putObject(hash: string, body: Buffer): Promise<void> {
   await client.send(
     new PutObjectCommand({
       Bucket: BUCKET,
       Key: hash,
-      Body: bodyStream,
-      ContentLength: contentLength,
+      Body: body,
       ContentType: 'application/octet-stream',
     }),
   );
+}
+
+// S3's DeleteObject answers 204 even for a missing key, so callers that need
+// 404 semantics check headObject first.
+export async function deleteObject(hash: string): Promise<void> {
+  await client.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: hash }));
 }
