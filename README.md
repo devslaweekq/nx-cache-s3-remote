@@ -16,6 +16,7 @@ rather pin to a specific release than track `latest`.
 ## Features
 
 - 🔒 **Immutable cache** — an upload for a hash that already exists is rejected with `409`, never silently overwritten. Closes the cache-poisoning vector [CVE-2025-36852 (CREEP)](https://nx.dev/docs/reference/deprecated/self-hosted-cache-packages) exploited in the official plugins.
+- 🧬 **Artifact integrity guard** — every upload is buffered and verified (byte count matches `Content-Length`, valid gzip stream with CRC) before it reaches S3; every read re-validates and a corrupt blob is auto-purged and answered with `404`, so a poisoned hash self-heals on first touch instead of failing CI runs forever.
 - ⚡ **Zero extra config on the client** — no `nx.json` changes, no npm packages to install. Two environment variables and you're done; this is core Nx behavior since 20.8.
 - 📦 **S3-compatible, any provider** — built for Yandex Cloud Object Storage, works with any S3-compatible endpoint (path-style or virtual-hosted).
 - 🪶 **Thin image, native TypeScript** — runs directly on Node 24's built-in TS execution, no `ts-node`, no `tsx`, no bundler.
@@ -30,8 +31,9 @@ Nx talks to this server over two endpoints ([spec](https://nx.dev/docs/guides/ta
 
 | Method | Path              | Behavior                                                        |
 | ------ | ----------------- | --------------------------------------------------------------- |
-| GET    | `/v1/cache/:hash` | Streams the cached artifact from S3. `404` if not found.        |
-| PUT    | `/v1/cache/:hash` | Streams the upload to S3. `409` if that hash is already cached. |
+| GET    | `/v1/cache/:hash` | Returns the cached artifact from S3 after a gzip-integrity check; a corrupt blob is purged and answered with `404`. `404` if not found. |
+| PUT    | `/v1/cache/:hash` | Validates the upload (byte count matches `Content-Length`, valid gzip) and stores it. `409` if that hash is already cached. |
+| DELETE | `/v1/cache/:hash` | Drops the cached artifact. `404` if not found. Ops escape hatch for poisoned hashes. |
 
 Both require `Authorization: Bearer <token>`. See [`PORTS.md`](PORTS.md) for the full endpoint reference.
 
@@ -183,7 +185,7 @@ docker run -d --restart unless-stopped --name nx-cache-s3 \
 | `NXCACHE_S3_REGION`            | Yes      | S3 region                                                                 |
 | `NXCACHE_S3_ENDPOINT`          | No       | Custom endpoint for S3-compatible providers                               |
 | `NXCACHE_S3_FORCE_PATH_STYLE`  | No       | Path-style bucket URLs; `true` by default (needed for Yandex)             |
-| `MAX_UPLOAD_BYTES`             | No       | Reject uploads larger than this (default `524288000`, 500 MiB) with `413` |
+| `MAX_UPLOAD_BYTES`             | No       | Reject uploads larger than this (default `67108864`, 64 MiB) with `413`; also bounds the in-memory validation buffer |
 
 See [`.env.example`](.env.example) for the full template.
 
